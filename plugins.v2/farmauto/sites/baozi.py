@@ -35,13 +35,8 @@ class BaoziConfig(FarmSiteConfig):
         return result
     
     def parse_crop_status(self, html: str) -> Dict[str, Dict]:
-        result = {}
-        for key, crop in self.crops.items():
-            if rf'action=harvest&type={crop["type"]}&id={crop["id"]}' in html:
-                result[key] = {"can_harvest": True}
-            else:
-                result[key] = {"can_harvest": False}
-        return result
+        # 复用基类：同时识别 can_harvest 与 can_plant（空地）
+        return self.parse_plot_status(html)
     
     def parse_warehouse_items(self, html: str) -> List[Dict[str, Any]]:
         """

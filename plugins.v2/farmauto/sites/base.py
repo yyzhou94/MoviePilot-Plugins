@@ -42,14 +42,31 @@ class FarmSiteConfig(ABC):
         """
         pass
     
-    @abstractmethod
     def parse_crop_status(self, html: str) -> Dict[str, Dict]:
         """
-        解析作物状态
+        解析地块状态（通用实现，各站点可直接复用）。
         :param html: 农场页面HTML
-        :return: {crop_key: {"can_harvest": bool}}
+        :return: {crop_key: {"can_harvest": bool, "can_plant": bool}}
+                 can_harvest: 出现收获链接，说明已成熟
+                 can_plant:   出现种植/养殖链接，说明地块为空（生长中的地块两者都没有）
         """
-        pass
+        return self.parse_plot_status(html)
+
+    def parse_plot_status(self, html: str) -> Dict[str, Dict]:
+        """按作物卡片上的 action 链接判断空地/成熟，供各站点统一调用。"""
+        result: Dict[str, Dict] = {}
+        for key, crop in self.crops.items():
+            item_type, item_id = crop["type"], crop["id"]
+            can_harvest = rf'action=harvest&type={item_type}&id={item_id}' in html
+            can_plant = (
+                rf'action=plant&type={item_type}&id={item_id}' in html
+                or rf'action=breed&type={item_type}&id={item_id}' in html
+            )
+            result[key] = {
+                "can_harvest": can_harvest,
+                "can_plant": can_plant,
+            }
+        return result
     
     @abstractmethod
     def get_sell_key(self, html: str, item_type: str, item_id: int) -> Optional[str]:

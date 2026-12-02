@@ -31,7 +31,7 @@ class FarmAuto(_PluginBase):
     plugin_name = "农场自动化"
     plugin_desc = "适配多个站点农场，建议选智能模式，否则你可能会付出贪心的代价"
     plugin_icon = "Moviepilot_A.png"
-    plugin_version = "1.4"
+    plugin_version = "1.5"
     plugin_author = "bfjy,yyzhou94"
     author_url = "https://bfjy2024.github.io/bfjy"
     plugin_config_prefix = "farmauto_"
@@ -48,6 +48,7 @@ class FarmAuto(_PluginBase):
     _interval_minutes = 61
     _harvest_interval_minutes = 61
     _expire_threshold_minutes = 120
+    _plant_when_no_profit = True  # 空闲地块即使当前无利润也补种，避免农场长期空转
     _notify = True
     _run_once = False
     _task_lock = threading.Lock()
@@ -72,6 +73,7 @@ class FarmAuto(_PluginBase):
         self._interval_minutes = self.__safe_int(config.get("interval_minutes"), 15, min_value=1)
         self._harvest_interval_minutes = self.__safe_int(config.get("harvest_interval_minutes"), 60, min_value=5)
         self._expire_threshold_minutes = self.__safe_int(config.get("expire_threshold_minutes"), 120, min_value=10)
+        self._plant_when_no_profit = bool(config.get("plant_when_no_profit", True))
         self._notify = bool(config.get("notify", True))
         self._run_once = bool(config.get("run_once", False))
 
@@ -99,6 +101,7 @@ class FarmAuto(_PluginBase):
                 "interval_minutes": self._interval_minutes,
                 "harvest_interval_minutes": self._harvest_interval_minutes,
                 "expire_threshold_minutes": self._expire_threshold_minutes,
+                "plant_when_no_profit": self._plant_when_no_profit,
                 "notify": self._notify,
                 "run_once": False,
                 "stats": self._stats,
@@ -316,6 +319,25 @@ class FarmAuto(_PluginBase):
                         "content": [
                             {
                                 "component": "VCol",
+                                "props": {"cols": 12, "md": 6},
+                                "content": [
+                                    {
+                                        "component": "VSwitch",
+                                        "props": {
+                                            "model": "plant_when_no_profit",
+                                            "label": "空地无利润时也补种",
+                                            "hint": "关闭后仅在当前市价高于成本时补种；开启可避免农场长期空转（智能交易模式）"
+                                        }
+                                    }
+                                ]
+                            }
+                        ]
+                    },
+                    {
+                        "component": "VRow",
+                        "content": [
+                            {
+                                "component": "VCol",
                                 "props": {"cols": 12},
                                 "content": [
                                     {
@@ -324,7 +346,7 @@ class FarmAuto(_PluginBase):
                                             "type": "info",
                                             "variant": "tonal",
                                             "text": "📌 支持站点：PlayLet、NovaHD、好学、包子、HDClone、拾刻(PTSKit)\n"
-                                                   "🧠 智能交易：价格高于成本时自动收获→种植/养殖→出售\n"
+                                                   "🧠 智能交易：高价时收获→出售；空地自动补种/补养（可配置无利润时是否补种）\n"
                                                    "🌾 自动收获：一键收获 → 自动种植/养殖 → 检查仓库按价格出售\n"
                                                    "💡 多站点模式：按顺序依次处理每个选中的站点\n"
                                                    "🔑 Cookie 自动从站点管理读取，无需手动配置"
@@ -343,6 +365,7 @@ class FarmAuto(_PluginBase):
             "interval_minutes": self._interval_minutes,
             "harvest_interval_minutes": self._harvest_interval_minutes,
             "expire_threshold_minutes": self._expire_threshold_minutes,
+            "plant_when_no_profit": self._plant_when_no_profit,
             "notify": self._notify,
             "run_once": False,
             "stats": self._stats,
@@ -669,6 +692,14 @@ class FarmAuto(_PluginBase):
             result = max(result, min_value)
         return result
 
+    @staticmethod
+    def __get_crop_action(crop: Dict[str, Any]) -> str:
+        """站点作物配置未显式写 action 时，动物应走 breed 而不是 plant。"""
+        action = crop.get("action")
+        if action in ("plant", "breed"):
+            return action
+        return "breed" if crop.get("type") == "animal" else "plant"
+
     def __parse_expire_time(self, expire_str: str) -> Optional[int]:
         if not expire_str or expire_str == "已过期":
             return 0
@@ -985,9 +1016,10 @@ class FarmAuto(_PluginBase):
         """
         智能交易模式
         逻辑：
-        1. 检查市场价格是否大于种植成本
-        2. 查询仓库是否有该物品，有则按数量全部出售
-        3. 检查是否可收获该物品，可收获则收获→种植→出售
+        1. 检查市场价格（解析失败时回退到缓存价格）
+        2. 查询仓库，有货且市价高于成本则出售
+        3. 成熟作物收获后出售（补种不在此时做，避免用过期页面状态误判）
+        4. 重新拉取农场页面，对所有空地主动种植/养殖；无利润时按配置决定是否补种
         """
         logger.info(f"🧠 {site_config.site_name} 智能交易模式")
 
@@ -1001,8 +1033,13 @@ class FarmAuto(_PluginBase):
         
         if site_config.site_id not in self._market_prices:
             self._market_prices[site_config.site_id] = {}
-        self._market_prices[site_config.site_id].update(market_prices)
-        
+        cached_prices = self._market_prices[site_config.site_id]
+        if not market_prices and cached_prices:
+            # 页面结构变化/临时解析失败时，旧版会把所有作物价格当成 0 而全部跳过，导致农场空转
+            market_prices = dict(cached_prices)
+            logger.warn(f"{site_config.site_name} 未解析到市价，临时回退到缓存价格（{len(market_prices)} 种）")
+        cached_prices.update(market_prices)
+
         logger.info(f"📊 {site_config.site_name} 获取到 {len(market_prices)} 种物品的市场价格")
 
         # ========== 步骤2: 获取仓库物品 ==========
@@ -1027,6 +1064,7 @@ class FarmAuto(_PluginBase):
         total_profit = 0
         trades = []
         action_summary = []
+        harvested_keys = set()  # 本轮已成功收获的地块，补种阶段用新页面状态覆盖
 
         for key, crop in site_config.crops.items():
             crop_name = crop["name"]
@@ -1080,43 +1118,34 @@ class FarmAuto(_PluginBase):
                 # 收获
                 harvest_result = self.__do_harvest(cookie, site_config, crop["type"], crop["id"])
                 if harvest_result["success"]:
+                    harvested_keys.add(key)
                     double_tag = "🌟" if harvest_result.get("double") else ""
                     logger.info(f"✅ {site_config.site_name} 收获 {crop_name} 成功{double_tag}")
-                    
-                    # 种植/养殖
-                    action = crop.get("action", "plant")
-                    action_name = "种植" if action == "plant" else "养殖"
-                    plant_result = self.__do_plant(cookie, site_config, crop["type"], crop["id"], action)
-                    
-                    if plant_result["success"]:
-                        logger.info(f"✅ {site_config.site_name} {action_name} {crop_name} 成功")
-                        
-                        # 出售收获的物品
-                        farm_html = self.__fetch_farm_page_html(cookie, site_config)
-                        sell_key = site_config.get_sell_key(farm_html or "", crop["type"], crop["id"])
-                        if not sell_key:
-                            sell_key = f"{crop['type']}_{crop['id']}"
-                        
-                        sell_result = self.__do_sell(cookie, site_config, sell_key)
-                        if sell_result["success"]:
-                            profit = market_price - cost
-                            item_profit += profit
-                            logger.info(f"✅ {site_config.site_name} 出售 {crop_name}，利润 {profit}")
-                            
-                            item_trades.append({
-                                "name": crop_name,
-                                "source": "收获",
-                                "quantity": 1,
-                                "double": harvest_result.get("double", False),
-                                "profit": profit,
-                                "action": action
-                            })
-                            double_info = "双倍" if harvest_result.get("double") else ""
-                            action_summary.append(f"{action_name}{crop_name}，售出{double_info}")
-                        else:
-                            logger.warn(f"❌ {site_config.site_name} 出售 {crop_name} 失败：{sell_result.get('message')}")
+
+                    # 出售收获物。补种统一放到步骤4：收获后页面状态已变，
+                    # 用步骤1的旧状态就地补种会误判，且补种失败后本轮不会重试。
+                    farm_html = self.__fetch_farm_page_html(cookie, site_config)
+                    sell_key = site_config.get_sell_key(farm_html or "", crop["type"], crop["id"])
+                    if not sell_key:
+                        sell_key = f"{crop['type']}_{crop['id']}"
+
+                    sell_result = self.__do_sell(cookie, site_config, sell_key)
+                    if sell_result["success"]:
+                        profit = market_price - cost
+                        item_profit += profit
+                        logger.info(f"✅ {site_config.site_name} 出售 {crop_name}，利润 {profit}")
+
+                        item_trades.append({
+                            "name": crop_name,
+                            "source": "收获",
+                            "quantity": 1,
+                            "double": harvest_result.get("double", False),
+                            "profit": profit
+                        })
+                        double_info = "双倍" if harvest_result.get("double") else ""
+                        action_summary.append(f"收获{crop_name}，售出{double_info}")
                     else:
-                        logger.debug(f"{site_config.site_name} {action_name} {crop_name} 失败（可能已种植）")
+                        logger.warn(f"❌ {site_config.site_name} 出售 {crop_name} 失败：{sell_result.get('message')}")
                 else:
                     logger.warn(f"❌ {site_config.site_name} 收获 {crop_name} 失败：{harvest_result.get('message')}")
                 
@@ -1126,6 +1155,58 @@ class FarmAuto(_PluginBase):
             if item_trades:
                 trades.extend(item_trades)
                 total_profit += item_profit
+
+        # ========== 步骤4: 空地主动补种 ==========
+        # 旧版只在「收获成功」的同一时刻顺带种植一次，空地/生长中的地块永远不会补种，
+        # 且那次种植失败后本轮也不会重试。这里独立成阶段，用收获后的最新页面状态判断空地。
+        fresh_page = self.__fetch_farm_page(cookie, site_config)
+        if fresh_page:
+            crop_status = fresh_page.get("crop_status", crop_status)
+            fresh_prices = fresh_page.get("market_prices", {})
+            if fresh_prices:
+                market_prices.update(fresh_prices)
+                cached_prices.update(fresh_prices)
+        else:
+            logger.warn(f"{site_config.site_name} 补种阶段获取农场页面失败，沿用旧状态")
+            # 收获成功的地块旧状态已过期，避免对同一地块重复操作，留到下一轮处理
+            for key in harvested_keys:
+                stale = dict(crop_status.get(key, {}))
+                stale["can_plant"] = False
+                crop_status[key] = stale
+
+        plant_actions = []
+        for key, crop in site_config.crops.items():
+            status = crop_status.get(key, {})
+            if not status.get("can_plant", False):
+                continue
+
+            crop_name = crop["name"]
+            cost = crop.get("cost", 0)
+            price = market_prices.get(key, 0)
+            if price <= cost and not self._plant_when_no_profit:
+                logger.debug(
+                    f"{site_config.site_name} {crop_name} 市价 {price} <= 成本 {cost}，按配置跳过补种"
+                )
+                continue
+            if price <= cost:
+                logger.warn(
+                    f"⚠️ {site_config.site_name} {crop_name} 当前市价 {price} <= 成本 {cost}，"
+                    f"按配置仍补种（行情变化后可能盈利）"
+                )
+
+            action = self.__get_crop_action(crop)
+            action_name = "种植" if action == "plant" else "养殖"
+            logger.info(f"🌱 {site_config.site_name} 空闲地块补种 {crop_name}")
+            plant_result = self.__do_plant(cookie, site_config, crop["type"], crop["id"], action)
+            if plant_result["success"]:
+                plant_actions.append(f"{action_name}{crop_name}")
+                logger.info(f"✅ {site_config.site_name} 补种 {crop_name} 成功")
+            else:
+                logger.warn(f"❌ {site_config.site_name} 补种 {crop_name} 失败：{plant_result.get('message')}")
+            time.sleep(0.5)
+
+        if plant_actions:
+            action_summary.extend(plant_actions)
 
         # ========== 更新统计 ==========
         if total_profit > 0:
@@ -1139,9 +1220,9 @@ class FarmAuto(_PluginBase):
             "time": time.time(),
             "site": site_config.site_name,
             "mode": "智能交易",
-            "action": f"交易 {len(trades)} 笔" if trades else "无交易",
+            "action": f"交易 {len(trades)} 笔，补种 {len(plant_actions)} 块" if (trades or plant_actions) else "无交易/无空地",
             "profit": total_profit,
-            "status": "completed" if trades else "partial"
+            "status": "completed" if (trades or plant_actions) else "partial"
         })
         if len(history) > 20:
             history = history[-20:]
@@ -1149,13 +1230,19 @@ class FarmAuto(_PluginBase):
         self._stats["last_result"] = f"智能交易完成，利润 {total_profit} {site_config.currency}"
 
         if not action_summary:
-            action_summary.append("无可交易物品")
+            action_summary.append("无可交易物品，且无空地需要补种")
 
-        logger.info(f"✅ {site_config.site_name} 智能交易完成，总利润 {total_profit} {site_config.currency}")
-        
+        logger.info(
+            f"✅ {site_config.site_name} 智能交易完成，总利润 {total_profit} {site_config.currency}，"
+            f"补种 {len(plant_actions)} 块"
+        )
+
         return {
-            "status": "completed" if trades else "partial",
-            "message": f"智能交易完成 {len(trades)} 笔交易，总利润 {total_profit} {site_config.currency}",
+            "status": "completed" if (trades or plant_actions) else "partial",
+            "message": (
+                f"智能交易完成 {len(trades)} 笔交易，补种 {len(plant_actions)} 块，"
+                f"总利润 {total_profit} {site_config.currency}"
+            ),
             "data": {
                 "trades": trades,
                 "total_profit": total_profit,
@@ -1208,7 +1295,7 @@ class FarmAuto(_PluginBase):
                 can_harvest = status.get("can_harvest", False)
                 
                 if not can_harvest:
-                    action = crop.get("action", "plant")
+                    action = self.__get_crop_action(crop)
                     action_name = "种植" if action == "plant" else "养殖"
                     
                     logger.info(f"🌱 {site_config.site_name} 尝试{action_name} {crop['name']}...")
@@ -1326,6 +1413,7 @@ class FarmAuto(_PluginBase):
                 "interval_minutes": self._interval_minutes,
                 "harvest_interval_minutes": self._harvest_interval_minutes,
                 "expire_threshold_minutes": self._expire_threshold_minutes,
+                "plant_when_no_profit": self._plant_when_no_profit,
                 "notify": self._notify,
                 "run_once": False,
                 "stats": self._stats,
@@ -1390,7 +1478,13 @@ class FarmAuto(_PluginBase):
                     msg_parts.append(f"本次{', '.join(sell_info)}")
                     lines.append(f"  • {site_name}：{', '.join(msg_parts)}")
                 else:
-                    if profit > 0:
+                    plant_summary = [
+                        item for item in detail_data.get("action_summary", [])
+                        if "种植" in item or "养殖" in item
+                    ]
+                    if plant_summary:
+                        lines.append(f"  • {site_name}：空地补种（{', '.join(plant_summary)}）")
+                    elif profit > 0:
                         lines.append(f"  • {site_name}：利润{profit}{site_currency}")
                     else:
                         lines.append(f"  • {site_name}：无可交易物品")

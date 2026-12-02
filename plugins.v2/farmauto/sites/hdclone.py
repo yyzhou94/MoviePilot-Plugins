@@ -66,15 +66,10 @@ class HdCloneConfig(FarmSiteConfig):
 
     def parse_crop_status(self, html: str) -> Dict[str, Dict]:
         """
-        判断是否可收获：成熟后页面出现收获链接
-        ?action=harvest&type=crop&id=N（与基类 get_harvest_url 一致）。
-        空农场/生长中不会出现该链接 → can_harvest=False。
+        成熟后是 ?action=harvest&type=crop&id=N；空地是 ?action=plant/breed&type=...&id=N。
+        生长中两者都没有。复用基类统一识别三种状态。
         """
-        result: Dict[str, Dict] = {}
-        for key, crop in self.crops.items():
-            can = rf'action=harvest&type={crop["type"]}&id={crop["id"]}' in html
-            result[key] = {"can_harvest": can}
-        return result
+        return self.parse_plot_status(html)
 
     def get_sell_key(self, html: str, item_type: str, item_id: int) -> Optional[str]:
         """

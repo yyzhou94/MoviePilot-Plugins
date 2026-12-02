@@ -63,15 +63,10 @@ class PtskitConfig(FarmSiteConfig):
 
     def parse_crop_status(self, html: str) -> Dict[str, Dict]:
         """
-        判断是否可收获：成熟后卡片按钮变为
-        ?action=harvest&type=crop&id=N / ?action=harvest&type=animal&id=N（class="btn harvest-btn"）。
-        生长中/空地显示的是 ?action=plant / ?action=breed，因此「出现 harvest 链接」即代表可收获。
+        成熟 → ?action=harvest&...；空地 → ?action=plant / ?action=breed；生长中 → 都没有。
+        旧版只返回 can_harvest，导致智能模式下空地永远不会被补种，这里复用基类补齐 can_plant。
         """
-        result: Dict[str, Dict] = {}
-        for key, crop in self.crops.items():
-            can = rf'action=harvest&type={crop["type"]}&id={crop["id"]}' in html
-            result[key] = {"can_harvest": can}
-        return result
+        return self.parse_plot_status(html)
 
     def get_sell_key(self, html: str, item_type: str, item_id: int) -> Optional[str]:
         """

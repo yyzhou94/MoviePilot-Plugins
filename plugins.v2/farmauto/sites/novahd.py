@@ -89,10 +89,8 @@ class NovaHDConfig(FarmSiteConfig):
         return result
     
     def parse_crop_status(self, html: str) -> Dict[str, Dict]:
-        result = {}
-        for key, crop in self.crops.items():
-            result[key] = {"can_harvest": rf'action=harvest&type={crop["type"]}&id={crop["id"]}' in html}
-        return result
+        # 复用基类：同时识别 can_harvest 与 can_plant（空地）
+        return self.parse_plot_status(html)
     
     def get_sell_key(self, html: str, item_type: str, item_id: int) -> Optional[str]:
         return f"{item_type}_{item_id}"
