@@ -11,7 +11,7 @@
 | 插件 | 名称 | 版本 | 代码目录 | 登记于 | 作者 |
 |---|---|---|---|---|---|
 | GroupChatZone | 群聊区 | 2.3.4 | `plugins/groupchatzone/` | 根 `package.json` | yyzhou94, KoWming, madrays |
-| FarmAuto | 农场自动化 | 1.4 | `plugins.v2/farmauto/` | `package.v2.json` | bfjy, yyzhou94 |
+| FarmAuto | 农场自动化 | 1.5 | `plugins.v2/farmauto/` | `package.v2.json` | bfjy, yyzhou94 |
 | PTAutoTasker | PT自动任务助手 | 1.5.0 | `plugins.v2/ptautotasker/` | `package.v2.json` | tmzg0000, yyzhou94 |
 
 > ⚠️ **PTAutoTasker 是 v2 插件**，需要 MoviePilot `system_version >= 2.0.0, < 3.0.0`。
@@ -53,7 +53,7 @@
 
 ---
 
-### 2. 农场自动化（FarmAuto）v1.4
+### 2. 农场自动化（FarmAuto）v1.5
 适配多个站点的魔法农场，支持自动收获与智能交易。
 
 **支持站点**：PlayLet、NovaHD、好学、包子、HDClone、**拾刻(PTSKit)**
@@ -149,6 +149,7 @@ MoviePilot-Plugins/
 ## 更新日志摘要
 
 ### FarmAuto
+- **v1.5** 修复智能交易模式空地不补种：新增 can_plant 状态、独立补种阶段、价格缓存兜底、无利润补种开关，动物养殖改用 breed
 - **v1.4** 网络层优化（连接复用/分阶段超时/重试/友好错误提示）
 - **v1.3** 农场请求超时 15s → 30s
 - **v1.2** 新增拾刻（PTSKit）站点
