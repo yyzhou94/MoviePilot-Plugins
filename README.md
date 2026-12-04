@@ -13,7 +13,7 @@
 | GroupChatZone | 群聊区 | 2.3.4 | `plugins/groupchatzone/` | 根 `package.json` | yyzhou94, KoWming, madrays |
 | FarmAuto | 农场自动化 | 1.5 | `plugins.v2/farmauto/` | `package.v2.json` | bfjy, yyzhou94 |
 | PTAutoTasker | PT自动任务助手 | 1.5.0 | `plugins.v2/ptautotasker/` | `package.v2.json` | tmzg0000, yyzhou94 |
-| BaoziLottery | 包子幸运大转盘 | 3.0.12 | `plugins.v3/baozilottery/` | `package.v3.json` | JinxJie, yyzhou94 |
+| BaoziLottery | 包子幸运大转盘 | 3.0.13 | `plugins.v3/baozilottery/` | `package.v3.json` | JinxJie, yyzhou94 |
 
 > ⚠️ **PTAutoTasker 是 v2 插件**，需要 MoviePilot `system_version >= 2.0.0, < 3.0.0`。
 >
@@ -92,10 +92,12 @@ PT 站点**任务领取 / 福利兑换 / 游戏 / 自动刮奖**助手，支持 
 
 ---
 
-### 4. 包子幸运大转盘（BaoziLottery）v3.0.12
+### 4. 包子幸运大转盘（BaoziLottery）v3.0.13
 基于 [JinxJie/MoviePilot-Plugins](https://github.com/JinxJie/MoviePilot-Plugins) 的 V3 版本移植，支持单抽/官方十连、魔力护栏、奖品统计、结果通知、中奖站内信清理，以及默认关闭的临时邀请自动回收。
 
-**相对上游改动**：修复「临时邀请回收库存复核未通过（预期剩余 0 个，最后观测数量 1 个；只读复核 3 次）」误报。
+**相对上游改动**：① 改为固定抽奖间隔（对齐油猴脚本）；② 修复「临时邀请回收库存复核未通过（预期剩余 0 个，最后观测数量 1 个；只读复核 3 次）」误报。
+
+**固定间隔**：配置里的「⏱ 固定抽奖间隔（秒）」是全局恒定值，不随上一抽响应时长变化；站点临时拒绝（重复点击/频繁/太快/冷却）时不计抽奖次数和魔力，按该间隔重试；站点通过 `Retry-After` 明确要求更长等待时才服从，超过 300 秒则停止本轮。
 
 - 上游只认「库存数量必须减 1」；站点偶发库存文本滞后时，回收其实已到账（+25,000 魔力），却被判失败并停止本轮。
 - 本版本沿用油猴脚本的多信号判定：**库存数减少 / 魔力到账（≥25,000×0.9）/ 回收表单消失 / 站点成功提示**，任一命中即确认本次回收，之后按“预期剩余数”推进，不再重复提交。
@@ -188,6 +190,7 @@ MoviePilot-Plugins/
 - **v2.3.4** 新增库非喊话功能
 
 ### BaoziLottery
+- **v3.0.13** 改为固定抽奖间隔：不再按响应时长排队，站点拒绝时不再 10/20/40 秒指数退避，统一按配置间隔重试且不计抽奖/魔力；离线测试 417 passed
 - **v3.0.12** 移植并修复临时邀请回收复核误报：库存文本滞后时改用到账/表单消失/成功提示多信号确认；离线测试 417 passed
 
 ---

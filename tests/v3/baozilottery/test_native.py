@@ -408,11 +408,11 @@ def test_failed_confirmation_write_keeps_unknown_mail_guard():
     "header,expected",
     [
         ("120", 120),
-        ("2", 10),
+        ("2", 2),
         ("00000000000120", 120),
-        ("invalid", 10),
+        ("invalid", 0),
         ("Thu, 03 Dec 2026 08:02:00 GMT", 120),
-        ("Thu, 03 Dec 2026 07:59:00 GMT", 10),
+        ("Thu, 03 Dec 2026 07:59:00 GMT", 0),
     ],
 )
 @pytest.mark.parametrize("status", [200, 400, 429])
@@ -430,13 +430,14 @@ def test_paid_refusal_respects_retry_after_seconds_and_http_date(
         clock.now.return_value = now
         result = obj._run()
     assert result["success"] and result["count"] == 1 and len(session.posts) == 2
-    assert waits == [obj._interval, expected]
+    # 固定间隔为下限；站点要求更长等待时才服从 Retry-After。
+    assert waits == [obj._interval, max(obj._interval, expected)]
     assert obj.get_data("pending") is None
     assert obj.get_data("statistics")["total"]["cost"] == 100
 
 
 @pytest.mark.parametrize(
-    "interval,expected", [(8, [120, 20, 60]), (150, [150, 150, 150])]
+    "interval,expected", [(8, [120, 8, 60]), (150, [150, 150, 150])]
 )
 def test_paid_retry_updates_server_wait_for_each_refusal(interval, expected):
     responses = []
@@ -1634,7 +1635,7 @@ def test_explicit_transient_refusal_retries_only_after_unchanged_balance(
     obj._stop_requested.wait = lambda seconds: waits.append(seconds) or False
     result = obj._run()
     assert result["success"] and result["count"] == 1 and len(session.posts) == 4
-    assert waits == [obj._interval, 10, 20, 40]
+    assert waits == [obj._interval] * 4
     assert obj.get_data("pending") is None and len(obj.get_data("history")) == 1
     assert obj.get_data("statistics")["total"]["cost"] == 100
 
@@ -1728,7 +1729,8 @@ def test_conversion_requires_explicit_magic_in_response():
     assert stats["勋章中奖次数"] == 2 and stats["改名卡中奖次数"] == 1
 
 
-def test_adaptive_duration_and_send_time_fallback():
+def test_fixed_interval_ignores_response_duration():
+    """固定间隔：站点返回的 duration 不再改变排队节奏，也不因异常时长退化。"""
     class Clock:
         def __init__(self):
             self.now = 0.0
@@ -1770,11 +1772,12 @@ def test_adaptive_duration_and_send_time_fallback():
         result = obj._run()
     assert result["success"] and result["count"] == 4
     assert len(session.posts) == 4
-    assert abs(clock.sent[1] - clock.sent[0] - 3.976) < 0.001
-    assert abs(clock.sent[2] - clock.sent[1] - 7.666) < 0.001
-    assert abs(clock.sent[3] - clock.sent[2] - 8) < 0.001
+    # 无论站点返回 duration=3976 / 7666 / 非法值 / 无值，发送间隔恒为配置的 8 秒。
+    for index in range(1, 4):
+        assert abs(clock.sent[index] - clock.sent[index - 1] - 8) < 0.001
     assert abs(clock.waits[0] - 8) < 0.001
-    assert abs(clock.waits[1] - 3.676) < 0.001
+    for wait in clock.waits[1:]:
+        assert abs(wait - 7.7) < 0.001
     assert module.draw_duration_ms("300000") == 300000
     for invalid in (None, False, 0, -1, 300001, "nan", "inf", "invalid", {}):
         assert module.draw_duration_ms(invalid) is None
@@ -1834,7 +1837,7 @@ def test_diagnostic_logs_redact_untrusted_response():
         with patch.object(obj._stop_requested, "wait", return_value=False):
             assert obj._run()["success"]
         text = stream.getvalue()
-        assert "间隔=首次" in text and "兜底间隔=3" in text and "配置兜底" in text
+        assert "间隔=首次" in text and "固定间隔=3" in text
         assert "本笔奖品=魔力 5×1" in text and "确认次数=2" in text
         assert "test=value" not in text
     finally:
@@ -1981,7 +1984,7 @@ def test_duplicate_rejection_retries_three_times_then_succeeds():
     obj._stop_requested.wait = lambda seconds: waits.append(seconds) or False
     result = obj._run()
     assert result["success"] and result["count"] == 1
-    assert len(session.posts) == 4 and waits == [obj._interval, 10, 20, 40]
+    assert len(session.posts) == 4 and waits == [obj._interval] * 4
     assert obj.get_data("pending") is None and len(obj.get_data("history")) == 1
 
 
@@ -2008,7 +2011,7 @@ def test_duplicate_retry_resets_next_draw_queue_clock():
     with patch.object(module.time, "monotonic", side_effect=lambda: clock[0]):
         result = obj._run()
     assert result["success"] and result["count"] == 2
-    assert len(session.posts) == 3 and waits == [obj._interval, 10, obj._interval - 1]
+    assert len(session.posts) == 3 and waits == [obj._interval, obj._interval, obj._interval - 1]
 
 
 def test_duplicate_rejection_exhaustion_stops_without_consumption():
@@ -2019,7 +2022,7 @@ def test_duplicate_rejection_exhaustion_stops_without_consumption():
     result = obj._run()
     assert not result["success"] and result["count"] == 0
     assert "重试" in result["message"] and len(session.posts) == 4
-    assert waits == [obj._interval, 10, 20, 40]
+    assert waits == [obj._interval] * 4
     assert obj.get_data("pending") is None and not obj.get_data("history")
 
 

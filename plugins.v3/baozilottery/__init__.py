@@ -728,9 +728,9 @@ class _InviteReclaimIncomplete(RuntimeError):
 
 class BaoziLottery(_PluginBase):
     plugin_name = "包子幸运大转盘"
-    plugin_desc = "包子幸运大转盘单抽/官方十连；支持定时或手动运行、魔力护栏、奖品统计、结果通知及自动清理中奖站内信；可选自动回收临时邀请（默认关闭，回收复核兼容站点库存文本滞后）。抽奖消耗站点魔力。"
+    plugin_desc = "包子幸运大转盘单抽/官方十连；支持定时或手动运行、魔力护栏、奖品统计、结果通知及自动清理中奖站内信；可选自动回收临时邀请（默认关闭，回收复核兼容站点库存文本滞后）；固定间隔排队（限速不计抽奖/魔力，按固定间隔重试）。抽奖消耗站点魔力。"
     plugin_icon = "https://raw.githubusercontent.com/JinxJie/MoviePilot-Plugins/main/icons/baozilottery.png"
-    plugin_version = "3.0.12"
+    plugin_version = "3.0.13"
     plugin_author = "JinxJie,yyzhou94"
     author_url = "https://github.com/yyzhou94"
     plugin_config_prefix = "baozilottery_"
@@ -1416,9 +1416,10 @@ class BaoziLottery(_PluginBase):
         retry_after = 0
         for attempt in range(4):
             if attempt:
-                delay = max(self._interval, 10 * (2 ** (attempt - 1)), retry_after)
+                # 固定间隔：不按 10/20/40 秒指数退避；站点明确要求更长等待时仍遵守。
+                delay = max(self._interval, retry_after)
                 logger.warning(
-                    "包子站点临时拒绝：%s，等待 %s 秒后重试（%s/3）",
+                    "包子站点临时拒绝：%s，保持固定间隔 %s 秒后重试（%s/3）",
                     reason,
                     delay,
                     attempt,
@@ -1716,7 +1717,7 @@ class BaoziLottery(_PluginBase):
             cost, balance = self._read_page(session)
             last_balance = balance
             logger.info(
-                "包子抽奖预检：余额=%s 魔力，单抽成本=%s，保留=%s，模式=%s，兜底间隔=%s秒",
+                "包子抽奖预检：余额=%s 魔力，单抽成本=%s，保留=%s，模式=%s，固定间隔=%s秒",
                 format_magic(balance),
                 cost,
                 self._reserve,
@@ -1751,7 +1752,7 @@ class BaoziLottery(_PluginBase):
                 else f"目标 {target} 次"
             )
             logger.info("包子抽奖开始：%s，单次消耗 %s", start_message, cost)
-            logger.info("包子抽奖首次排队：兜底间隔=%s秒", self._interval)
+            logger.info("包子抽奖首次排队：固定间隔=%s秒", self._interval)
             self._stop_requested.wait(self._interval)
             while self._continuous or completed < limit:
                 if self._stop_requested.is_set() or generation != self._run_generation:
@@ -1838,7 +1839,7 @@ class BaoziLottery(_PluginBase):
                     reason = result[1]
                     break
                 sent_at = last_sent
-                prizes, magic, duration_ms = result
+                prizes, magic, _duration_ms = result  # 响应时长不再参与排队，仅保留字段兼容
                 spent += count * cost
                 won += magic
                 completed += count
@@ -1943,15 +1944,12 @@ class BaoziLottery(_PluginBase):
                         reason = "命中大奖，已按设置停止"
                         break
                 if self._continuous or completed < limit:
-                    gap_seconds = (
-                        duration_ms / 1000
-                        if duration_ms is not None
-                        else self._interval
-                    )
+                    # 固定间隔：与油猴脚本一致，不按上一抽响应时长自适应。
+                    # 站点限速由 _paid_with_refusal_retry 处理（不计抽奖/魔力，按固定间隔重试）。
+                    gap_seconds = self._interval
                     wait_seconds = max(0.05, sent_at + gap_seconds - time.monotonic())
                     logger.info(
-                        "包子抽奖排队：%s，目标发送间隔=%.3f秒，剩余等待=%.3f秒",
-                        "响应时长" if duration_ms is not None else "配置兜底",
+                        "包子抽奖排队：固定间隔=%.3f秒，剩余等待=%.3f秒",
                         gap_seconds,
                         wait_seconds,
                     )
@@ -2373,8 +2371,8 @@ class BaoziLottery(_PluginBase):
                             field(
                                 "VTextField",
                                 "interval",
-                                "⏱ 自适应模式兜底间隔（秒）",
-                                "正常抽奖按上一抽转盘时长自动排队；首次抽奖、未返回有效时长或接口异常时使用此值，默认 8 秒",
+                                "⏱ 固定抽奖间隔（秒）",
+                                "每抽之间保持此固定间隔，不随上一抽响应时长或站点限速反馈变化；站点临时拒绝时按此间隔重试且不计抽奖/魔力，默认 8 秒",
                                 type="number",
                                 min="3",
                                 max="300",
