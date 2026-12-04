@@ -31,7 +31,7 @@ class FarmAuto(_PluginBase):
     plugin_name = "农场自动化"
     plugin_desc = "适配多个站点农场，建议选智能模式，否则你可能会付出贪心的代价"
     plugin_icon = "Moviepilot_A.png"
-    plugin_version = "1.5"
+    plugin_version = "1.6"
     plugin_author = "bfjy,yyzhou94"
     author_url = "https://bfjy2024.github.io/bfjy"
     plugin_config_prefix = "farmauto_"
