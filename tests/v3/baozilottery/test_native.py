@@ -3658,7 +3658,8 @@ def test_run_notification_preserves_partial_invite_reclaims(failure):
         result = obj._run()
     assert result["success"] and result["count"] == 1
     assert session.post.call_count == 3
-    assert "临时邀请回收：回收已暂停，已确认回收 1 个；" in obj.messages[-1]["text"]
+    # 中断前的 1 个已确认回收必须保留在结算里；末次失败类型可能是复核未通过或库存读取失败。
+    assert "临时邀请回收：已确认回收 1 个临时邀请；" in obj.messages[-1]["text"]
     assert "中奖站内信清理：未启用" in obj.messages[-1]["text"]
     assert obj.get_data("pending") is None
     assert not obj._lock.locked()
@@ -3860,7 +3861,7 @@ def test_run_reclaims_confirmed_invite_prize_before_grand_prize_stop():
 
 
 @pytest.mark.parametrize("failure_phase", ["initial", "after_confirmed_draw"])
-def test_run_reclaim_unconfirmed_result_disables_retry_for_round_and_preserves_draw_ledger(
+def test_run_reclaim_unconfirmed_result_retries_later_and_preserves_draw_ledger(
     failure_phase,
 ):
     target_count = 2 if failure_phase == "initial" else 10
@@ -3884,7 +3885,8 @@ def test_run_reclaim_unconfirmed_result_disables_retry_for_round_and_preserves_d
     ):
         result = obj._run()
     assert result["success"] and result["count"] == target_count
-    assert calls == ([0] if failure_phase == "initial" else list(range(11)))
+    # 失败不再暂停：初始失败也会在之后每一抽继续尝试回收。
+    assert calls == list(range(target_count + 1))
     assert session.post.call_count == target_count and obj.get_data("pending") is None
     history = obj.get_data("history")
     assert (
@@ -3900,7 +3902,35 @@ def test_run_reclaim_unconfirmed_result_disables_retry_for_round_and_preserves_d
         f"本轮盈亏：-{module.format_magic(target_count * 95)} 魔力"
         in obj.messages[-1]["text"]
     )
-    assert "临时邀请回收：回收已暂停" in obj.messages[-1]["text"]
+    assert "临时邀请回收：已确认回收 0 个临时邀请；最近一次未完成（" in obj.messages[-1]["text"]
+
+
+def test_reclaim_verification_failure_does_not_pause_later_triggers():
+    """用户场景：一批已回收 8 个后复核未通过，后续抽奖触发仍继续回收剩下的。"""
+    obj, session = _invite_plugin(count=2, mode="single")
+    session.post.side_effect = [
+        Response(payload={"ret": 0, "data": {"prize_text": "谢谢参与"}})
+    ] * 2
+    calls = []
+
+    def reclaim(current_session, generation):
+        calls.append(current_session)
+        if len(calls) == 1:
+            raise module._InviteReclaimIncomplete(
+                "临时邀请回收库存复核未通过（预期剩余 0 个，最后观测数量 1 个）", 8
+            )
+        return 1 if len(calls) == 2 else 0
+
+    with (
+        patch.object(obj, "_read_page", return_value=(100, 2200.0)),
+        patch.object(obj, "_reclaim_invites", side_effect=reclaim),
+    ):
+        result = obj._run()
+    assert result["success"] and result["count"] == 2
+    assert len(calls) == 3  # 抽奖开始 + 两次抽奖确认，失败后没有被暂停
+    settlement = obj.messages[-1]["text"]
+    assert "已确认回收 9 个临时邀请" in settlement  # 8 个已确认 + 后续 1 个
+    assert "回收已暂停" not in settlement
 
 
 @pytest.mark.parametrize("failure_phase", ["initial", "verification"])

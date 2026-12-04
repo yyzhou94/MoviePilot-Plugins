@@ -728,9 +728,9 @@ class _InviteReclaimIncomplete(RuntimeError):
 
 class BaoziLottery(_PluginBase):
     plugin_name = "包子幸运大转盘"
-    plugin_desc = "包子幸运大转盘单抽/官方十连；支持定时或手动运行、魔力护栏、奖品统计、结果通知及自动清理中奖站内信；可选自动回收临时邀请（默认关闭，回收复核兼容站点库存文本滞后）；固定间隔排队（限速不计抽奖/魔力，按固定间隔重试）。抽奖消耗站点魔力。"
+    plugin_desc = "包子幸运大转盘单抽/官方十连；支持定时或手动运行、魔力护栏、奖品统计、结果通知及自动清理中奖站内信；可选自动回收临时邀请（默认关闭，回收复核兼容站点库存文本滞后；单次失败不暂停，后续触发继续回收）；固定间隔排队（限速不计抽奖/魔力，按固定间隔重试）。抽奖消耗站点魔力。"
     plugin_icon = "https://raw.githubusercontent.com/JinxJie/MoviePilot-Plugins/main/icons/baozilottery.png"
-    plugin_version = "3.0.13"
+    plugin_version = "3.0.14"
     plugin_author = "JinxJie,yyzhou94"
     author_url = "https://github.com/yyzhou94"
     plugin_config_prefix = "baozilottery_"
@@ -1077,7 +1077,7 @@ class BaoziLottery(_PluginBase):
                     or parsed_target.path != "/mybonus.php"
                 ):
                     raise _InviteReclaimIncomplete(
-                        "临时邀请回收表单提交地址不安全，已停止本轮回收", reclaimed
+                        "临时邀请回收表单提交地址不安全，本次未完成", reclaimed
                     )
                 try:
                     logger.info(
@@ -1092,12 +1092,12 @@ class BaoziLottery(_PluginBase):
                     )
                 except Exception as exc:
                     raise _InviteReclaimIncomplete(
-                        f"临时邀请回收结果未知（{network_error_kind(exc)}），已停止本轮回收",
+                        f"临时邀请回收结果未知（{network_error_kind(exc)}），本次未完成",
                         reclaimed,
                     ) from exc
             if response.status_code not in (200, 302, 303):
                 raise _InviteReclaimIncomplete(
-                    f"临时邀请回收未确认（HTTP {response.status_code}），已停止本轮回收",
+                    f"临时邀请回收未确认（HTTP {response.status_code}），本次未完成",
                     reclaimed,
                 )
             location = str(
@@ -1107,7 +1107,7 @@ class BaoziLottery(_PluginBase):
                 getattr(response, "url", "")
             ):
                 raise _InviteReclaimIncomplete(
-                    "临时邀请回收登录失效，已停止本轮回收", reclaimed
+                    "临时邀请回收登录失效，本次未完成", reclaimed
                 )
             expected = count - 1
             last_observed = None
@@ -1117,13 +1117,13 @@ class BaoziLottery(_PluginBase):
                 if attempt > 1:
                     if stopped():
                         raise _InviteReclaimIncomplete(
-                            f"临时邀请回收后库存复核已中止（预期剩余 {expected} 个），已停止本轮回收",
+                            f"临时邀请回收后库存复核已中止（预期剩余 {expected} 个），本次未完成",
                             reclaimed,
                         )
                     self._stop_requested.wait(self.RECLAIM_VERIFY_DELAY)
                     if stopped():
                         raise _InviteReclaimIncomplete(
-                            f"临时邀请回收后库存复核已中止（预期剩余 {expected} 个），已停止本轮回收",
+                            f"临时邀请回收后库存复核已中止（预期剩余 {expected} 个），本次未完成",
                             reclaimed,
                         )
                 logger.info(
@@ -1189,7 +1189,7 @@ class BaoziLottery(_PluginBase):
                 if last_error:
                     details += f"，最后读取失败：{last_error}"
                 raise _InviteReclaimIncomplete(
-                    f"临时邀请回收库存复核未通过（{details}），已停止本轮回收，请在站点核对",
+                    f"临时邀请回收库存复核未通过（{details}）",
                     reclaimed,
                 )
             reclaimed += 1
@@ -1198,7 +1198,7 @@ class BaoziLottery(_PluginBase):
             form = next_form
             if count > 0 and form is None:
                 raise _InviteReclaimIncomplete(
-                    "回收后仍有剩余临时邀请但表单不可确认，已停止本轮回收", reclaimed
+                    "回收后仍有剩余临时邀请但表单不可确认，本次未完成", reclaimed
                 )
             logger.info(
                 "包子临时邀请已确认回收：本轮 %s 个，当前剩余 %s 个", reclaimed, count
@@ -1690,14 +1690,17 @@ class BaoziLottery(_PluginBase):
                 except RuntimeError as exc:
                     if isinstance(exc, _InviteReclaimIncomplete):
                         reclaimed_invites += exc.reclaimed
-                    reclaim_active = False
+                    # 与油猴脚本一致：单次失败只记录，不关闭后续触发。
+                    # 下一抽/下一轮仍重新读取库存，之前漏掉的邀请会被继续回收。
                     reclaim_retry_at = 0
                     reclaim_status = (
-                        f"回收已暂停，已确认回收 {reclaimed_invites} 个；{exc}"
+                        f"已确认回收 {reclaimed_invites} 个临时邀请；"
+                        f"最近一次未完成（{exc}），后续继续尝试"
                     )
                     logger.warning(
-                        "包子本轮自动回收已暂停：%s；本轮不再发送回收请求，请核对站点",
+                        "包子本轮自动回收未完成：%s；已确认 %s 个，后续触发将继续尝试",
                         exc,
+                        reclaimed_invites,
                     )
 
         try:
