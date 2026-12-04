@@ -1,7 +1,15 @@
 # sites/base.py - 农场站点配置基类
+import html as html_lib
 import re
 from typing import Any, Dict, List, Optional, Tuple
 from abc import ABC, abstractmethod
+from urllib.parse import parse_qs, urlparse
+
+try:
+    from app.log import logger
+except Exception:  # 便于离线单元测试
+    import logging
+    logger = logging.getLogger(__name__)
 
 
 class FarmSiteConfig(ABC):
@@ -52,20 +60,61 @@ class FarmSiteConfig(ABC):
         """
         return self.parse_plot_status(html)
 
+    @staticmethod
+    def _extract_action_links(html: str) -> set:
+        """
+        从页面所有 href 中提取 (action, type, id) 三元组。
+
+        旧实现用 'action=harvest&type=crop&id=1' 这种精确子串判断，
+        一旦站点把参数换成 id-first（?action=harvest&id=1&type=crop）、
+        使用 &amp; 实体、或插入额外参数就全部漏判，导致智能交易永远
+        看不到可收获/可补种的地块。这里改为按 URL 参数解析，兼容：
+          ?action=harvest&type=crop&id=1
+          ?action=harvest&amp;id=1&amp;type=crop
+          ?id=1&type=animal&action=breed&extra=1
+        """
+        links = set()
+        for groups in re.findall(
+            r'''\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))''',
+            html or "", re.I
+        ):
+            raw = next((g for g in groups if g), "")
+            if "action=" not in raw:
+                continue
+            # &amp; -> & 后再解析 query
+            query = urlparse(html_lib.unescape(raw)).query
+            params = parse_qs(query, keep_blank_values=True)
+            action = (params.get("action") or [""])[0].strip().lower()
+            if action not in ("harvest", "plant", "breed"):
+                continue
+            item_type = (params.get("type") or [""])[0].strip().lower()
+            item_id = (params.get("id") or [""])[0].strip()
+            if item_type not in ("crop", "animal") or not item_id.isdigit():
+                continue
+            links.add((action, item_type, int(item_id)))
+        return links
+
     def parse_plot_status(self, html: str) -> Dict[str, Dict]:
         """按作物卡片上的 action 链接判断空地/成熟，供各站点统一调用。"""
+        links = self._extract_action_links(html)
         result: Dict[str, Dict] = {}
         for key, crop in self.crops.items():
-            item_type, item_id = crop["type"], crop["id"]
-            can_harvest = rf'action=harvest&type={item_type}&id={item_id}' in html
-            can_plant = (
-                rf'action=plant&type={item_type}&id={item_id}' in html
-                or rf'action=breed&type={item_type}&id={item_id}' in html
-            )
+            item_type = str(crop.get("type", "")).lower()
+            item_id = int(crop.get("id", 0))
             result[key] = {
-                "can_harvest": can_harvest,
-                "can_plant": can_plant,
+                "can_harvest": ("harvest", item_type, item_id) in links,
+                "can_plant": (
+                    ("plant", item_type, item_id) in links
+                    or ("breed", item_type, item_id) in links
+                ),
             }
+
+        ripe = [crop["name"] for key, crop in self.crops.items() if result[key]["can_harvest"]]
+        empty = [crop["name"] for key, crop in self.crops.items() if result[key]["can_plant"]]
+        logger.info(
+            f"{self.site_name} 地块状态：可收获 {len(ripe)} 块（{'、'.join(ripe) or '无'}），"
+            f"空地 {len(empty)} 块（{'、'.join(empty) or '无'}），识别到 {len(links)} 个操作链接"
+        )
         return result
     
     @abstractmethod
@@ -114,28 +163,43 @@ class FarmSiteConfig(ABC):
                 return key, crop
         return None
     
+    # 操作结果判定不能只看「收获」「出售」「种植」这类页面上随时出现的词，
+    # 否则响应里带农场导航文字就会被误判为成功，虚报利润。
+    @staticmethod
+    def _is_success_response(html: str, keywords: Tuple[str, ...]) -> bool:
+        text = re.sub(r"<(script|style)\b[^>]*>.*?</\1>", " ", html or "", flags=re.S | re.I)
+        text = html_lib.unescape(re.sub(r"<[^>]+>", " ", text))
+        failures = ("失败", "不足", "未成熟", "不存在", "无可收获", "没有可收获", "错误")
+        if any(word in text for word in failures):
+            return False
+        return any(word in text for word in keywords) or "成功" in text
+
     def parse_harvest_result(self, html: str) -> Dict[str, Any]:
-        double = False
-        if self.has_double_harvest:
-            double = "双倍" in html or "2倍" in html or "双倍收获" in html
-        
-        if "成功" in html or "收获" in html:
+        double = bool(self.has_double_harvest and ("双倍" in html or "2倍" in html))
+        success = self._is_success_response(
+            html, ("收获成功", "成功收获", "收获完成", "已收获", "已经收获")
+        )
+        if success:
             return {"success": True, "double": double, "message": "收获成功"}
-        elif "已收获" in html or "已经收获" in html:
-            return {"success": True, "double": False, "message": "已收获"}
         return {"success": False, "double": False, "message": "收获失败"}
     
     def parse_plant_result(self, html: str, action: str) -> Dict[str, Any]:
         action_name = "种植" if action == "plant" else "养殖"
-        if "成功" in html or action_name in html or "完成" in html:
+        success = self._is_success_response(
+            html,
+            ("种植成功", "养殖成功", "成功种植", "成功养殖",
+             "种植完成", "养殖完成", "已种植", "已养殖"),
+        )
+        if success:
             return {"success": True, "message": f"{action_name}成功"}
         return {"success": False, "message": f"{action_name}失败"}
     
     def parse_sell_result(self, html: str) -> Dict[str, Any]:
-        if "成功" in html or "出售" in html or "获得" in html:
+        success = self._is_success_response(
+            html, ("出售成功", "成功出售", "出售完成", "已出售", "已经出售")
+        )
+        if success:
             return {"success": True, "message": "出售成功"}
-        elif "已出售" in html or "已经出售" in html:
-            return {"success": True, "message": "已出售"}
         return {"success": False, "message": "出售失败"}
     
     def parse_warehouse_items(self, html: str) -> List[Dict[str, Any]]:
