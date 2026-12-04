@@ -11,7 +11,7 @@
 | 插件 | 名称 | 版本 | 代码目录 | 登记于 | 作者 |
 |---|---|---|---|---|---|
 | GroupChatZone | 群聊区 | 2.3.4 | `plugins/groupchatzone/` | 根 `package.json` | yyzhou94, KoWming, madrays |
-| FarmAuto | 农场自动化 | 1.6 | `plugins.v2/farmauto/` | `package.v2.json` | bfjy, yyzhou94 |
+| FarmAuto | 农场自动化 | 1.7 | `plugins.v2/farmauto/` | `package.v2.json` | bfjy, yyzhou94 |
 | PTAutoTasker | PT自动任务助手 | 1.5.0 | `plugins.v2/ptautotasker/` | `package.v2.json` | tmzg0000, yyzhou94 |
 | BaoziLottery | 包子幸运大转盘 | 3.0.14 | `plugins.v3/baozilottery/` | `package.v3.json` | JinxJie, yyzhou94 |
 
@@ -56,7 +56,7 @@
 
 ---
 
-### 2. 农场自动化（FarmAuto）v1.6
+### 2. 农场自动化（FarmAuto）v1.7
 适配多个站点的魔法农场，支持自动收获与智能交易。
 
 **支持站点**：PlayLet、NovaHD、好学、包子、HDClone、**拾刻(PTSKit)**
@@ -65,6 +65,12 @@
 - 新增 **拾刻（PTSKit，`www.ptskit.org`）**：农场页 `magic_farm.php`，货币=魔力，农作物 20% 概率双倍收获
 - 新增 **HDClone（`pt.hdclone.top`）**：定制版 `magic_farm.php`，作物/动物与默认不同，已按其 16 项（8 作物 + 8 动物）单独适配
 - 网络层优化（见下方「网络与超时」章节）
+- **v1.7 修复「收获/种植/养殖失败」误报**：
+  - 动作 URL 改为直接复用页面上带 `hash`/token 的真实链接，不再用模板拼（模板拼出来的链接会被站点拒绝）
+  - 结果判定改为「地块状态优先」：收获后地块变空地、补种后地块变生长中即算成功，不再靠整页关键词猜
+  - 失败关键词不再整页匹配（旧版页面别处出现「失败」「错误」就会把真成功的操作判成失败）
+  - 成熟作物不再因「市价 ≤ 成本」而烂在地里（照样收获，仅在盈利时出售）
+  - 自动收获模式只对真空地补种；新增余额识别，余额不足直接跳过并说明原因
 
 > 注意：HDClone 与拾刻的**出售 key 格式**按 `crop_1`/`animal_N` 兜底假设，若出售失败请反馈对应仓库页 HTML。
 

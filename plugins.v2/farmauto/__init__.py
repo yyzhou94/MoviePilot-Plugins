@@ -31,7 +31,7 @@ class FarmAuto(_PluginBase):
     plugin_name = "农场自动化"
     plugin_desc = "适配多个站点农场，建议选智能模式，否则你可能会付出贪心的代价"
     plugin_icon = "Moviepilot_A.png"
-    plugin_version = "1.6"
+    plugin_version = "1.7"
     plugin_author = "bfjy,yyzhou94"
     author_url = "https://bfjy2024.github.io/bfjy"
     plugin_config_prefix = "farmauto_"
@@ -781,6 +781,8 @@ class FarmAuto(_PluginBase):
                 return None
 
             result = {
+                "html": html,
+                "balance": site_config.parse_balance(html),
                 "market_prices": site_config.parse_market_prices(html),
                 "crop_status": site_config.parse_crop_status(html)
             }
@@ -793,21 +795,6 @@ class FarmAuto(_PluginBase):
             return None
         except Exception as e:
             logger.error(f"{site_config.site_name} 获取农场页面异常：{net_util.describe_error(e)}")
-            return None
-
-    def __fetch_farm_page_html(self, cookie: str, site_config: FarmSiteConfig) -> Optional[str]:
-        try:
-            response = net_util.get(
-                site_config.get_farm_url(),
-                headers=self.__get_headers(),
-                cookies=self.__cookie_to_dict(cookie),
-                timeout=(net_util.CONNECT_TIMEOUT, net_util.READ_TIMEOUT),
-                verify=False
-            )
-            if response.status_code == 200:
-                return response.text
-            return None
-        except Exception:
             return None
 
     def __fetch_warehouse(self, cookie: str, site_config: FarmSiteConfig) -> List[Dict[str, Any]]:
@@ -831,32 +818,47 @@ class FarmAuto(_PluginBase):
 
     # ==================== 执行操作 ====================
     
-    def __do_harvest(self, cookie: str, site_config: FarmSiteConfig, item_type: str, item_id: int) -> Dict[str, Any]:
-        try:
-            response = net_util.get(
-                site_config.get_harvest_url(item_type, item_id),
-                headers=self.__get_headers(),
-                cookies=self.__cookie_to_dict(cookie),
-                timeout=(net_util.CONNECT_TIMEOUT, net_util.READ_TIMEOUT),
-                verify=False,
-                allow_redirects=True
+    @staticmethod
+    def __merge_verdict(site_config: FarmSiteConfig, html: str, action: str,
+                        item_type: str, item_id: int, verdict: Dict[str, Any],
+                        label: str) -> Dict[str, Any]:
+        """
+        文本判定 + 地块状态双重判定：以地块状态为准。
+
+        站点成功的提示文案千奇百怪（有的只弹 toast、有的直接跳回农场页），
+        旧版靠「整页有没有失败字样」猜结果，会把真成功的操作报成失败
+        （PlayLet 收获小麦就是把地块收空了还报「收获失败」）。
+        地块有没有从「成熟」变「空地」、从「空地」变「生长中」是站点自己维护的状态，最可信。
+        """
+        state = site_config.verify_plot_action(html, action, item_type, item_id)
+        verdict["state_verified"] = state is not None
+        if state is None:
+            return verdict
+
+        if verdict.get("success") != state:
+            logger.info(
+                f"{site_config.site_name} {label} 文本判定={verdict.get('success')}、"
+                f"地块状态={state}，以地块状态为准"
             )
+        if state:
+            verdict["success"] = True
+            verdict["message"] = f"{label}成功"
+        else:
+            verdict["success"] = False
+            message = str(verdict.get("message") or "")
+            if not message or message.startswith(f"{label}成功") or message == f"{label}失败":
+                verdict["message"] = (
+                    f"{label}失败：地块状态未变化（站点可能拒绝了请求，"
+                    f"检查链接是否缺校验参数或余额是否不足）"
+                )
+        return verdict
 
-            if response.status_code != 200:
-                return {"success": False, "message": f"HTTP {response.status_code}"}
-
-            return site_config.parse_harvest_result(response.text)
-
-        except Exception as e:
-            return {"success": False, "message": net_util.describe_error(e)}
-
-    def __do_plant(self, cookie: str, site_config: FarmSiteConfig, item_type: str, item_id: int, action: str = "plant") -> Dict[str, Any]:
+    def __do_harvest(self, cookie: str, site_config: FarmSiteConfig,
+                     crop: Dict[str, Any], page_html: Optional[str] = None) -> Dict[str, Any]:
+        item_type = str(crop["type"])
+        item_id = int(crop["id"])
         try:
-            if action == "breed":
-                url = site_config.get_breed_url(item_type, item_id)
-            else:
-                url = site_config.get_plant_url(item_type, item_id)
-            
+            url = site_config.resolve_action_url(page_html, "harvest", item_type, item_id)
             response = net_util.get(
                 url,
                 headers=self.__get_headers(),
@@ -869,7 +871,47 @@ class FarmAuto(_PluginBase):
             if response.status_code != 200:
                 return {"success": False, "message": f"HTTP {response.status_code}"}
 
-            return site_config.parse_plant_result(response.text, action)
+            html = response.text
+            verdict = site_config.parse_harvest_result(html)
+            verdict = self.__merge_verdict(
+                site_config, html, "harvest", item_type, item_id, verdict, "收获"
+            )
+            verdict["html"] = html
+            if not verdict["success"]:
+                logger.debug(f"{site_config.site_name} {crop['name']} 收获请求：{url}")
+            return verdict
+
+        except Exception as e:
+            return {"success": False, "message": net_util.describe_error(e)}
+
+    def __do_plant(self, cookie: str, site_config: FarmSiteConfig, crop: Dict[str, Any],
+                   action: str = "plant", page_html: Optional[str] = None) -> Dict[str, Any]:
+        item_type = str(crop["type"])
+        item_id = int(crop["id"])
+        label = "种植" if action == "plant" else "养殖"
+        try:
+            url = site_config.resolve_action_url(page_html, action, item_type, item_id)
+            response = net_util.get(
+                url,
+                headers=self.__get_headers(),
+                cookies=self.__cookie_to_dict(cookie),
+                timeout=(net_util.CONNECT_TIMEOUT, net_util.READ_TIMEOUT),
+                verify=False,
+                allow_redirects=True
+            )
+
+            if response.status_code != 200:
+                return {"success": False, "message": f"HTTP {response.status_code}"}
+
+            html = response.text
+            verdict = site_config.parse_plant_result(html, action)
+            verdict = self.__merge_verdict(
+                site_config, html, action, item_type, item_id, verdict, label
+            )
+            verdict["html"] = html
+            if not verdict["success"]:
+                logger.debug(f"{site_config.site_name} {crop['name']} {label}请求：{url}")
+            return verdict
 
         except Exception as e:
             return {"success": False, "message": net_util.describe_error(e)}
@@ -892,6 +934,25 @@ class FarmAuto(_PluginBase):
 
         except Exception as e:
             return {"success": False, "message": net_util.describe_error(e)}
+
+    def __resolve_sell_key(self, site_config: FarmSiteConfig, html: Optional[str],
+                           crop_name: str, item_type: str, item_id: int) -> str:
+        """
+        出售 key 优先从页面仓库里的真实出售链接读（收获后这版页面最准），
+        读不到再用站点给的类型_序号，最后兜底。
+        """
+        if html:
+            try:
+                for item in site_config.parse_warehouse_items(html):
+                    if item.get("name", "").strip() == crop_name and item.get("sell_key"):
+                        return item["sell_key"]
+            except Exception as e:
+                logger.debug(f"{site_config.site_name} 从页面解析出售key失败：{e}")
+        try:
+            key = site_config.get_sell_key(html or "", item_type, int(item_id))
+        except Exception:
+            key = None
+        return key or f"{item_type}_{item_id}"
 
     def __do_harvest_all(self, cookie: str, site_config: FarmSiteConfig) -> Dict[str, Any]:
         try:
@@ -1065,23 +1126,25 @@ class FarmAuto(_PluginBase):
         trades = []
         action_summary = []
         harvested_keys = set()  # 本轮已成功收获的地块，补种阶段用新页面状态覆盖
+        page_html = page_data.get("html", "")
+        balance = page_data.get("balance")
+        if balance is not None:
+            logger.info(f"💰 {site_config.site_name} 当前{site_config.currency}余额 {balance:,}")
 
         for key, crop in site_config.crops.items():
             crop_name = crop["name"]
             cost = crop["cost"]
             market_price = market_prices.get(key, 0)
-            
-            # 判断是否有利可图：市场价格 > 成本
-            if market_price <= cost:
-                continue
-            
-            logger.info(f"💰 {site_config.site_name} {crop_name} 市场价格 {market_price} > 成本 {cost}")
+            profitable = market_price > cost
+
+            if profitable:
+                logger.info(f"💰 {site_config.site_name} {crop_name} 市场价格 {market_price} > 成本 {cost}")
             
             item_profit = 0
             item_trades = []
             
-            # ========== 步骤3a: 出售仓库中的该物品 ==========
-            if crop_name in warehouse_map:
+            # ========== 步骤3a: 出售仓库中的该物品（只在有利润时出货） ==========
+            if profitable and crop_name in warehouse_map:
                 warehouse_info = warehouse_map[crop_name]
                 quantity = warehouse_info["quantity"]
                 sell_key = warehouse_info["sell_key"]
@@ -1109,46 +1172,63 @@ class FarmAuto(_PluginBase):
                         })
                         action_summary.append(f"售出仓库{crop_name}x{sold_count}")
             
-            # ========== 步骤3b: 检查是否可收获并处理 ==========
+            # ========== 步骤3b: 成熟就收，与当前盈亏无关 ==========
+            # 旧版「市价 <= 成本 就 continue」会让成熟作物永远烂在地里占住地块，
+            # 价格再好也轮不出来。收获是释放地块的必要动作，卖不卖另算。
             can_harvest = crop_status.get(key, {}).get("can_harvest", False)
             
             if can_harvest:
-                logger.info(f"🌾 {site_config.site_name} {crop_name} 可收获")
+                if profitable:
+                    logger.info(f"🌾 {site_config.site_name} {crop_name} 可收获")
+                else:
+                    logger.info(
+                        f"🌾 {site_config.site_name} {crop_name} 可收获"
+                        f"（市价 {market_price} ≤ 成本 {cost}，先收下不卖）"
+                    )
                 
-                # 收获
-                harvest_result = self.__do_harvest(cookie, site_config, crop["type"], crop["id"])
+                # 收获：URL 优先用页面上的真实链接，结果以地块状态为准
+                harvest_result = self.__do_harvest(cookie, site_config, crop, page_html)
                 if harvest_result["success"]:
                     harvested_keys.add(key)
                     double_tag = "🌟" if harvest_result.get("double") else ""
                     logger.info(f"✅ {site_config.site_name} 收获 {crop_name} 成功{double_tag}")
 
-                    # 出售收获物。补种统一放到步骤4：收获后页面状态已变，
-                    # 用步骤1的旧状态就地补种会误判，且补种失败后本轮不会重试。
-                    farm_html = self.__fetch_farm_page_html(cookie, site_config)
-                    sell_key = site_config.get_sell_key(farm_html or "", crop["type"], crop["id"])
-                    if not sell_key:
-                        sell_key = f"{crop['type']}_{crop['id']}"
-
-                    sell_result = self.__do_sell(cookie, site_config, sell_key)
-                    if sell_result["success"]:
-                        profit = market_price - cost
-                        item_profit += profit
-                        logger.info(f"✅ {site_config.site_name} 出售 {crop_name}，利润 {profit}")
-
-                        item_trades.append({
-                            "name": crop_name,
-                            "source": "收获",
-                            "quantity": 1,
-                            "double": harvest_result.get("double", False),
-                            "profit": profit
-                        })
-                        double_info = "双倍" if harvest_result.get("double") else ""
-                        action_summary.append(f"收获{crop_name}，售出{double_info}")
+                    if not profitable:
+                        action_summary.append(f"收获{crop_name}（待涨价出售）")
                     else:
-                        logger.warn(f"❌ {site_config.site_name} 出售 {crop_name} 失败：{sell_result.get('message')}")
+                        # 出售收获物。补种统一放到步骤4：收获后页面状态已变，
+                        # 用步骤1的旧状态就地补种会误判，且补种失败后本轮不会重试。
+                        # 出售 key 从收获后的页面（含仓库）里读，读不到才退回模板。
+                        sell_key = self.__resolve_sell_key(
+                            site_config,
+                            harvest_result.get("html") or page_html,
+                            crop_name, crop["type"], crop["id"]
+                        )
+
+                        sell_result = self.__do_sell(cookie, site_config, sell_key)
+                        if sell_result["success"]:
+                            profit = market_price - cost
+                            item_profit += profit
+                            logger.info(f"✅ {site_config.site_name} 出售 {crop_name}，利润 {profit}")
+
+                            item_trades.append({
+                                "name": crop_name,
+                                "source": "收获",
+                                "quantity": 1,
+                                "double": harvest_result.get("double", False),
+                                "profit": profit
+                            })
+                            double_info = "双倍" if harvest_result.get("double") else ""
+                            action_summary.append(f"收获{crop_name}，售出{double_info}")
+                        else:
+                            logger.warn(f"❌ {site_config.site_name} 出售 {crop_name} 失败：{sell_result.get('message')}")
                 else:
                     logger.warn(f"❌ {site_config.site_name} 收获 {crop_name} 失败：{harvest_result.get('message')}")
-                
+
+                # 响应本身就是最新农场页时，滚动更新链接来源，避免用旧页面的失效 token
+                if harvest_result.get("state_verified") and harvest_result.get("html"):
+                    page_html = harvest_result["html"]
+
                 time.sleep(1)
             
             # 汇总该物品的操作
@@ -1166,6 +1246,8 @@ class FarmAuto(_PluginBase):
             if fresh_prices:
                 market_prices.update(fresh_prices)
                 cached_prices.update(fresh_prices)
+            if fresh_page.get("balance") is not None:
+                balance = fresh_page["balance"]
         else:
             logger.warn(f"{site_config.site_name} 补种阶段获取农场页面失败，沿用旧状态")
             # 收获成功的地块旧状态已过期，避免对同一地块重复操作，留到下一轮处理
@@ -1174,6 +1256,9 @@ class FarmAuto(_PluginBase):
                 stale["can_plant"] = False
                 crop_status[key] = stale
 
+        # 补种用「收获后」这版页面的真实链接，别用步骤1的旧链接（可能已失效/被换 token）
+        plant_html = (fresh_page or {}).get("html") or page_html
+        spent = 0
         plant_actions = []
         for key, crop in site_config.crops.items():
             status = crop_status.get(key, {})
@@ -1194,15 +1279,27 @@ class FarmAuto(_PluginBase):
                     f"按配置仍补种（行情变化后可能盈利）"
                 )
 
+            # 余额能读到就先算账：硬拼一个注定「魔力不足」的请求只会刷失败日志
+            if balance is not None and cost > 0 and spent + cost > balance:
+                logger.warn(
+                    f"⚠️ {site_config.site_name} {crop_name} 余额不足"
+                    f"（可用 {max(balance - spent, 0):,} < 成本 {cost:,}），跳过补种"
+                )
+                continue
+
             action = self.__get_crop_action(crop)
             action_name = "种植" if action == "plant" else "养殖"
             logger.info(f"🌱 {site_config.site_name} 空闲地块补种 {crop_name}")
-            plant_result = self.__do_plant(cookie, site_config, crop["type"], crop["id"], action)
+            plant_result = self.__do_plant(cookie, site_config, crop, action, plant_html)
             if plant_result["success"]:
+                spent += cost
                 plant_actions.append(f"{action_name}{crop_name}")
                 logger.info(f"✅ {site_config.site_name} 补种 {crop_name} 成功")
             else:
                 logger.warn(f"❌ {site_config.site_name} 补种 {crop_name} 失败：{plant_result.get('message')}")
+
+            if plant_result.get("state_verified") and plant_result.get("html"):
+                plant_html = plant_result["html"]
             time.sleep(0.5)
 
         if plant_actions:
@@ -1288,24 +1385,42 @@ class FarmAuto(_PluginBase):
             
             logger.info(f"📊 {site_config.site_name} 获取到 {len(market_prices)} 种物品的市场价格")
             
-            # ========== 步骤3: 检查每种作物/动物是否可种植/养殖 ==========
+            # ========== 步骤3: 只对「空地」补种 ==========
+            # 旧版对「非成熟」的地块一律发种植请求，生长中的地块必被站点拒绝，
+            # 日志里全是「种植失败（可能已种植）」。改用 can_plant 精确判断空地，
+            # 并按余额拦掉注定「魔力不足」的请求。
             plant_actions = []
+            page_html = page_data.get("html", "")
+            balance = page_data.get("balance")
+            spent = 0
             for key, crop in site_config.crops.items():
                 status = crop_status.get(key, {})
-                can_harvest = status.get("can_harvest", False)
-                
-                if not can_harvest:
-                    action = self.__get_crop_action(crop)
-                    action_name = "种植" if action == "plant" else "养殖"
-                    
-                    logger.info(f"🌱 {site_config.site_name} 尝试{action_name} {crop['name']}...")
-                    plant_result = self.__do_plant(cookie, site_config, crop["type"], crop["id"], action)
-                    if plant_result["success"]:
-                        logger.info(f"✅ {site_config.site_name} {action_name} {crop['name']} 成功")
-                        plant_actions.append(f"{action_name}{crop['name']}")
-                    else:
-                        logger.debug(f"{site_config.site_name} {action_name} {crop['name']} 失败（可能已种植）")
-                    time.sleep(0.5)
+                if not status.get("can_plant", False):
+                    continue
+
+                cost = crop.get("cost", 0)
+                if balance is not None and cost > 0 and spent + cost > balance:
+                    logger.warn(
+                        f"⚠️ {site_config.site_name} {crop['name']} 余额不足"
+                        f"（可用 {max(balance - spent, 0):,} < 成本 {cost:,}），跳过"
+                    )
+                    continue
+
+                action = self.__get_crop_action(crop)
+                action_name = "种植" if action == "plant" else "养殖"
+
+                logger.info(f"🌱 {site_config.site_name} 尝试{action_name} {crop['name']}...")
+                plant_result = self.__do_plant(cookie, site_config, crop, action, page_html)
+                if plant_result["success"]:
+                    spent += cost
+                    logger.info(f"✅ {site_config.site_name} {action_name} {crop['name']} 成功")
+                    plant_actions.append(f"{action_name}{crop['name']}")
+                else:
+                    logger.warn(
+                        f"❌ {site_config.site_name} {action_name} {crop['name']} 失败："
+                        f"{plant_result.get('message')}"
+                    )
+                time.sleep(0.5)
             
             if plant_actions:
                 action_summary.extend(plant_actions)
