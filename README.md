@@ -11,7 +11,7 @@
 | 插件 | 名称 | 版本 | 代码目录 | 登记于 | 作者 |
 |---|---|---|---|---|---|
 | GroupChatZone | 群聊区 | 2.3.4 | `plugins/groupchatzone/` | 根 `package.json` | yyzhou94, KoWming, madrays |
-| FarmAuto | 农场自动化 | 1.5 | `plugins.v2/farmauto/` | `package.v2.json` | bfjy, yyzhou94 |
+| FarmAuto | 农场自动化 | 1.6 | `plugins.v2/farmauto/` | `package.v2.json` | bfjy, yyzhou94 |
 | PTAutoTasker | PT自动任务助手 | 1.5.0 | `plugins.v2/ptautotasker/` | `package.v2.json` | tmzg0000, yyzhou94 |
 | BaoziLottery | 包子幸运大转盘 | 3.0.14 | `plugins.v3/baozilottery/` | `package.v3.json` | JinxJie, yyzhou94 |
 
@@ -56,7 +56,7 @@
 
 ---
 
-### 2. 农场自动化（FarmAuto）v1.5
+### 2. 农场自动化（FarmAuto）v1.6
 适配多个站点的魔法农场，支持自动收获与智能交易。
 
 **支持站点**：PlayLet、NovaHD、好学、包子、HDClone、**拾刻(PTSKit)**
