@@ -1,6 +1,6 @@
 # MoviePilot 插件仓库（个人维护版）
 
-个人自用的 [MoviePilot](https://github.com/jxxghp/MoviePilot) 插件仓库，收录 3 个插件：**群聊区**、**农场自动化**、**PT自动任务助手**。
+个人自用的 [MoviePilot](https://github.com/jxxghp/MoviePilot) 插件仓库，收录 4 个插件：**群聊区**、**农场自动化**、**PT自动任务助手**、**包子幸运大转盘**。
 
 可直接作为 MoviePilot 的**自定义插件仓库**使用。
 
@@ -13,8 +13,11 @@
 | GroupChatZone | 群聊区 | 2.3.4 | `plugins/groupchatzone/` | 根 `package.json` | yyzhou94, KoWming, madrays |
 | FarmAuto | 农场自动化 | 1.5 | `plugins.v2/farmauto/` | `package.v2.json` | bfjy, yyzhou94 |
 | PTAutoTasker | PT自动任务助手 | 1.5.0 | `plugins.v2/ptautotasker/` | `package.v2.json` | tmzg0000, yyzhou94 |
+| BaoziLottery | 包子幸运大转盘 | 3.0.12 | `plugins.v3/baozilottery/` | `package.v3.json` | JinxJie, yyzhou94 |
 
 > ⚠️ **PTAutoTasker 是 v2 插件**，需要 MoviePilot `system_version >= 2.0.0, < 3.0.0`。
+>
+> ⚠️ **BaoziLottery 是 V3 原生插件**，需要 MoviePilot `system_version >= 3.0.0`，依赖 `curl_cffi>=0.7.0`。
 
 ---
 
@@ -89,6 +92,22 @@ PT 站点**任务领取 / 福利兑换 / 游戏 / 自动刮奖**助手，支持 
 
 ---
 
+### 4. 包子幸运大转盘（BaoziLottery）v3.0.12
+基于 [JinxJie/MoviePilot-Plugins](https://github.com/JinxJie/MoviePilot-Plugins) 的 V3 版本移植，支持单抽/官方十连、魔力护栏、奖品统计、结果通知、中奖站内信清理，以及默认关闭的临时邀请自动回收。
+
+**相对上游改动**：修复「临时邀请回收库存复核未通过（预期剩余 0 个，最后观测数量 1 个；只读复核 3 次）」误报。
+
+- 上游只认「库存数量必须减 1」；站点偶发库存文本滞后时，回收其实已到账（+25,000 魔力），却被判失败并停止本轮。
+- 本版本沿用油猴脚本的多信号判定：**库存数减少 / 魔力到账（≥25,000×0.9）/ 回收表单消失 / 站点成功提示**，任一命中即确认本次回收，之后按“预期剩余数”推进，不再重复提交。
+- 只放宽「回收后的只读复核」；初始库存读取、表单提交地址与登录态校验不变，没有正向信号时仍按原逻辑失败。
+- 日志出现 `包子临时邀请回收经多信号确认：魔力到账 +25,000（预期剩余=0，观测=1）` 属正常：已到账但站点库存文本未刷新。
+
+**配置**：填入包子站完整 Cookie；开启抽奖前/确认后的自动回收前，建议先小次数验证。
+
+**测试**：`python -m pytest tests/v3/baozilottery/test_native.py -q`，当前 **417 passed**（mock 会话，不访问站点）。
+
+---
+
 ## 网络与超时（重点排查区）
 
 三个插件都在**跨境/高延迟线路**下运行（实测部分 PT 站首包可达 15 秒）。本仓库统一做了以下优化：
@@ -133,15 +152,20 @@ PT 站点**任务领取 / 福利兑换 / 游戏 / 自动刮奖**助手，支持 
 MoviePilot-Plugins/
 ├── package.json                      # v1 插件清单（GroupChatZone）
 ├── package.v2.json                   # v2 插件清单（FarmAuto、PTAutoTasker）
+├── package.v3.json                   # v3 插件清单（BaoziLottery）
 ├── plugins/
 │   └── groupchatzone/                # 群聊区
-└── plugins.v2/
-    ├── farmauto/                     # 农场自动化
-    │   └── net_util.py               # 网络层封装（连接池/超时/重试/错误提示）
-    └── ptautotasker/                 # PT自动任务助手
-        └── utils/
-            ├── config.py             # 超时/重试配置
-            └── custom_requests.py    # 网络层封装（连接池/超时/重试）
+├── plugins.v2/
+│   ├── farmauto/                     # 农场自动化
+│   │   └── net_util.py               # 网络层封装（连接池/超时/重试/错误提示）
+│   └── ptautotasker/                 # PT自动任务助手
+│       └── utils/
+│           ├── config.py             # 超时/重试配置
+│           └── custom_requests.py    # 网络层封装（连接池/超时/重试）
+└── plugins.v3/
+    └── baozilottery/                 # 包子幸运大转盘（回收复核已修复）
+        ├── __init__.py
+        └── pyproject.toml
 ```
 
 ---
@@ -163,6 +187,9 @@ MoviePilot-Plugins/
 ### GroupChatZone
 - **v2.3.4** 新增库非喊话功能
 
+### BaoziLottery
+- **v3.0.12** 移植并修复临时邀请回收复核误报：库存文本滞后时改用到账/表单消失/成功提示多信号确认；离线测试 417 passed
+
 ---
 
 ## 致谢
@@ -170,5 +197,6 @@ MoviePilot-Plugins/
 - **GroupChatZone** — 上游：[KoWming/MoviePilot-Plugins](https://github.com/KoWming/MoviePilot-Plugins)
 - **FarmAuto** — 上游作者 bfjy
 - **PTAutoTasker** — 上游：[tmzg0000/MoviePilot-Plugins](https://github.com/tmzg0000/MoviePilot-Plugins)（原作者 tmzg0000，基于 PTAutoTask / liuyunfz 演进）
+- **BaoziLottery** — 上游：[JinxJie/MoviePilot-Plugins](https://github.com/JinxJie/MoviePilot-Plugins)（`plugins.v3/baozilottery`）
 
 本仓库仅存放个人自用版本，如有问题欢迎反馈。
