@@ -12,10 +12,10 @@
 |---|---|---|---|---|---|
 | GroupChatZone | 群聊区 | 2.3.4 | `plugins/groupchatzone/` | 根 `package.json` | yyzhou94, KoWming, madrays |
 | FarmAuto | 农场自动化 | 1.7 | `plugins.v2/farmauto/` | `package.v2.json` | bfjy, yyzhou94 |
-| PTAutoTasker | PT自动任务助手 | 1.5.0 | `plugins.v2/ptautotasker/` | `package.v2.json` | tmzg0000, yyzhou94 |
+| PTAutoTasker | PT自动任务助手 | 1.5.1 (V2) / 3.0.0 (V3) | `plugins.v2/ptautotasker/`、`plugins.v3/ptautotasker/` | `package.v2.json`、`package.v3.json` | tmzg0000, yyzhou94 |
 | BaoziLottery | 包子幸运大转盘 | 3.0.14 | `plugins.v3/baozilottery/` | `package.v3.json` | JinxJie, yyzhou94 |
 
-> ⚠️ **PTAutoTasker 是 v2 插件**，需要 MoviePilot `system_version >= 2.0.0, < 3.0.0`。
+> ✅ **PTAutoTasker 同时提供 V2 与 V3 原生版本**：MoviePilot 2.x 用 `plugins.v2/ptautotasker/`（v1.5.1，`system_version >=2.0.0,<3.0.0`）；MoviePilot 3.x 用 `plugins.v3/ptautotasker/`（v3.0.0，`system_version >=3.0.0`）。两版业务逻辑一致，仅导入层适配不同。
 >
 > ⚠️ **BaoziLottery 是 V3 原生插件**，需要 MoviePilot `system_version >= 3.0.0`，依赖 `curl_cffi>=0.7.0`。
 
@@ -76,7 +76,7 @@
 
 ---
 
-### 3. PT自动任务助手（PTAutoTasker）v1.5.0
+### 3. PT自动任务助手（PTAutoTasker）v1.5.1 / v3.0.0
 PT 站点**任务领取 / 福利兑换 / 游戏 / 自动刮奖**助手，支持 18 个站点共 23 个任务。
 
 | 站点 | 任务 |
@@ -94,7 +94,12 @@ PT 站点**任务领取 / 福利兑换 / 游戏 / 自动刮奖**助手，支持 
 | 织梦 | 勋章奖励 |
 | CARPT / Vc-Lib | 任务领取 / 每周上传 + 每周魔力值 |
 
-**相对上游改动（1.2.9 ~ 1.5.0）**：全部集中在**网络与超时**优化，详见下方章节。躺平抽奖批量由 100 降为 25。
+**相对上游改动（1.2.9 ~ 3.0.0）**：
+- **网络与超时优化**（详见下方章节）：Session 连接池、分阶段超时（10s/30s）、瞬时故障重试 2 次；躺平抽奖批量由 100 降为 25。
+- **非 JSON 响应诊断**：`.json()` 失败时附带 HTTP 状态码、Content-Type 与响应片段，不再只报 `Expecting value: line 1 column 1 (char 0)`，便于区分 Cookie 失效跳转登录页 / 限流 / 网关错误。
+- **POST 防重复扣票**：读超时/5xx 仅对幂等 GET 重试；POST/PUT/DELETE 只在连接尚未建立（`ConnectTimeout`）时重试，避免刮奖、抽奖、领奖请求重发。
+- **状态判定修正**：自由农场「认领人数已达上限」正确判为失败（与 CARPT 对齐）。
+- **V3 原生支持**：新增 `plugins.v3/ptautotasker/`（v3.0.0），导入层兼容 MoviePilot V3 的 `app.sdk.*` / `app.db.oper.site` 并保留旧路径回退。
 
 ---
 
@@ -148,6 +153,7 @@ PT 站点**任务领取 / 福利兑换 / 游戏 / 自动刮奖**助手，支持 
 | `ConnectTimeout` | TCP/TLS 握手都没完成 | 出口线路问题，可尝试走代理 |
 | `Temporary failure in name resolution` | DNS 临时故障 | 已内置重试；仍失败则该域名可能已失效 |
 | `认领人数已达上限` / `有其他进行中的任务` | 站点侧限制 | **正常**，非故障 |
+| `Expecting value: line 1 column 1` | 站点返回非 JSON（多为登录页 HTML / 限流 / 网关错误） | v1.5.1 / v3.0.0 起会附带状态码与响应片段；优先检查对应站点 Cookie |
 
 ### 进一步优化（宿主网络层面，需自行操作）
 1. **启用 BBR** —— 高延迟国际链路提速最明显。CentOS 7 需先装 `elrepo` 的 `kernel-lt` 并重启
@@ -161,18 +167,21 @@ PT 站点**任务领取 / 福利兑换 / 游戏 / 自动刮奖**助手，支持 
 ```
 MoviePilot-Plugins/
 ├── package.json                      # v1 插件清单（GroupChatZone）
-├── package.v2.json                   # v2 插件清单（FarmAuto、PTAutoTasker）
-├── package.v3.json                   # v3 插件清单（BaoziLottery）
+├── package.v2.json                   # v2 插件清单（FarmAuto、PTAutoTasker 1.5.1）
+├── package.v3.json                   # v3 插件清单（PTAutoTasker 3.0.0、BaoziLottery）
 ├── plugins/
 │   └── groupchatzone/                # 群聊区
 ├── plugins.v2/
 │   ├── farmauto/                     # 农场自动化
 │   │   └── net_util.py               # 网络层封装（连接池/超时/重试/错误提示）
-│   └── ptautotasker/                 # PT自动任务助手
+│   └── ptautotasker/                 # PT自动任务助手（V2，v1.5.1）
 │       └── utils/
 │           ├── config.py             # 超时/重试配置
-│           └── custom_requests.py    # 网络层封装（连接池/超时/重试）
+│           └── custom_requests.py    # 网络层封装（连接池/超时/重试/JSON诊断）
 └── plugins.v3/
+    ├── ptautotasker/                 # PT自动任务助手（V3 原生，v3.0.0）
+    │   ├── __init__.py               # V3 兼容导入
+    │   ├── base/ sites/ utils/       # 业务与网络层（与 V2 同步）
     └── baozilottery/                 # 包子幸运大转盘（回收复核已修复）
         ├── __init__.py
         └── pyproject.toml
@@ -189,6 +198,8 @@ MoviePilot-Plugins/
 - **v1.2** 新增拾刻（PTSKit）站点
 
 ### PTAutoTasker
+- **v3.0.0** 移植为 MoviePilot V3 原生插件（`plugins.v3/ptautotasker/`），导入层兼容 V3 SDK 并保留旧路径回退；同步 v1.5.1 全部修复
+- **v1.5.1** 非 JSON 响应诊断（`Expecting value` 附带状态码/Content-Type/片段）；POST 防重复扣票重试策略；自由农场「认领人数已达上限」改判失败
 - **v1.5.0** 网络层优化；躺平抽奖批量 100 → 25（单请求耗时降至 1/4）
 - **v1.4.0** 全局超时 10s → 30s，躺平抽奖 60s → 120s
 - **v1.3.0** 躺平抽奖单独放宽超时
