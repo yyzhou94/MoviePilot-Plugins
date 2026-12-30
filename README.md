@@ -12,7 +12,7 @@
 |---|---|---|---|---|---|
 | GroupChatZone | 群聊区 | 2.3.4 | `plugins/groupchatzone/` | 根 `package.json` | yyzhou94, KoWming, madrays |
 | FarmAuto | 农场自动化 | 1.7 | `plugins.v2/farmauto/` | `package.v2.json` | bfjy, yyzhou94 |
-| PTAutoTasker | PT自动任务助手 | 1.5.1 (V2) / 3.0.0 (V3) | `plugins.v2/ptautotasker/`、`plugins.v3/ptautotasker/` | `package.v2.json`、`package.v3.json` | tmzg0000, yyzhou94 |
+| PTAutoTasker | PT自动任务助手 | 3.0.0 (V3) | `plugins.v3/ptautotasker/` | `package.v3.json` | tmzg0000, yyzhou94 |
 | BaoziLottery | 包子幸运大转盘 | 3.0.14 | `plugins.v3/baozilottery/` | `package.v3.json` | JinxJie, yyzhou94 |
 
 > ✅ **PTAutoTasker 同时提供 V2 与 V3 原生版本**：MoviePilot 2.x 用 `plugins.v2/ptautotasker/`（v1.5.1，`system_version >=2.0.0,<3.0.0`）；MoviePilot 3.x 用 `plugins.v3/ptautotasker/`（v3.0.0，`system_version >=3.0.0`）。两版业务逻辑一致，仅导入层适配不同。
