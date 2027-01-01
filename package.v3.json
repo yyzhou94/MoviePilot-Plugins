@@ -28,5 +28,21 @@
       "v3.0.12": "移植到个人插件仓库；修复临时邀请回收库存复核误报：站点库存文本偶发滞后时，不再只认「数量必须减 1」，改用余额到账（>=25000*0.9）、回收表单消失、站点成功提示等多信号确认本次回收，避免把已成功的回收判为失败并停止本轮。",
       "v3.0.11": "上游版本：停止服务有界等待整轮写账及收尾；未知结果归档后可清理中奖邮件；明确拒绝后的付费补试尊重 Retry-After；命中大奖按设置停止正确返回成功。"
     }
+  },
+  "GroupChatZone": {
+    "name": "群聊区",
+    "description": "执行站点喊话、获取反馈、定时任务。",
+    "labels": "站点",
+    "version": "3.0.2",
+    "icon": "https://raw.githubusercontent.com/KoWming/MoviePilot-Plugins/main/icons/Octopus.png",
+    "author": "KoWming,madrays,yyzhou94",
+    "level": 2,
+    "release": true,
+    "system_version": ">=3.0.0",
+    "history": {
+      "v3.0.2": "移植到个人插件仓库并新增库非(kufei.org)站点支持：新增 KufeiHandler 兼容标准表格/无样式表格/DIV 聊天区三种 DOM 结构的反馈解析；Cookie 失效或 Cloudflare 拦截时输出明确提示并建议开启浏览器渲染；SiteOper 无用户数据时回退从 index.php 提取用户名。",
+      "v3.0.1": "青蛙每日福利购买前核对商品、库存和剩余次数，已领跳过，提交后只回查不重发，通知区分本次购买与已领。",
+      "v3.0.0": "迁移至 V3：本体与全部 13 个站点处理器改走稳定 SDK 入口，移除已淘汰的 pytz 改用标准库 ZoneInfo；浏览器仿真切换至 launch_browser_context 并支持附加 URL 参数，兼容 FlareSolverr；一次性执行与重试改交宿主调度 SDK，按需创建临时 SiteOper 而不再跨任务长期持有，通知类型切换为 MessageType，表单固定使用 VCronField。"
+    }
   }
 }
