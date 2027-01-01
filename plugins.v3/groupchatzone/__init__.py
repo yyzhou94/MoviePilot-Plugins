@@ -50,7 +50,7 @@ class GroupChatZone(_PluginBase):
     # 插件图标
     plugin_icon = "https://raw.githubusercontent.com/KoWming/MoviePilot-Plugins/main/icons/Octopus.png"
     # 插件版本
-    plugin_version = "3.0.2"
+    plugin_version = "3.0.3"
     # 插件作者
     plugin_author = "KoWming,madrays"
     # 作者主页
@@ -531,8 +531,15 @@ class GroupChatZone(_PluginBase):
             "LuckPT",
             "13City",
             "PTS",
+            "库非",
+            "Kufei",
         ]
-        filtered_sites = [site for site in all_sites if site.get("name") in target_site_names]
+        filtered_sites = [
+            site
+            for site in all_sites
+            if site.get("name") in target_site_names
+            or "kufei.org" in str(site.get("url") or "").lower()
+        ]
         site_options = [
             {"title": site.get("name"), "value": site.get("id")} for site in filtered_sites
         ]
